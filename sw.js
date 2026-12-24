@@ -10,7 +10,7 @@
  * Après un nouveau build : incrémenter CACHE (nailymood-v3…) pour que le
  * nouveau SW remplace l'ancien et purge les vieilles entrées.
  */
-const CACHE = 'nailymood-v4';
+const CACHE = 'nailymood-v6';
 
 // Volontairement relatif (`./`) : le SW doit marcher que l'app soit servie
 // à la racine d'un hôte ou dans un sous-dossier.
@@ -27,8 +27,9 @@ const PRECACHE = [
 ];
 
 // Le modèle pèse ~4 Mo : précaché pour que l'app marche hors-ligne dès
-// l'installation. Les noms d'assets hachés sont ajoutés par le shell
-// (index.html) — voir `cacheHashedAssets`.
+// l'installation. Les noms d'assets hachés (index-XXXX.js/css) ne peuvent pas
+// être écrits ici : ils changent à chaque build. Ils sont donc extraits de
+// index.html à l'installation — voir `cacheHashedAssets`.
 const MODEL = './models/NailyMood_Hand_1024_webp.glb';
 
 function isImmutable(url) {
@@ -43,12 +44,40 @@ function isImmutable(url) {
   );
 }
 
+/**
+ * Met en cache les assets hachés référencés par index.html.
+ *
+ * SANS ELLE, le premier chargement hors-ligne est cassé : le precache ne
+ * contient que le shell (HTML, icônes, modèle), pas `assets/index-*.js` ni
+ * `assets/index-*.css`. Un appareil qui installe l'app puis perd le réseau
+ * avant un second chargement en ligne affichait une page blanche sans style.
+ *
+ * Les noms portent un hash (ils changent à chaque build), donc la liste est
+ * lue dans le index.html du build et non écrite en dur.
+ */
+function cacheHashedAssets(cache) {
+  return cache
+    .add(SHELL)
+    .then(() => cache.match(SHELL))
+    .then((res) => (res ? res.text() : ''))
+    .then((html) => {
+      const urls = [...html.matchAll(/\.\/(assets\/[A-Za-z0-9._-]+\.(?:js|css))/g)].map(
+        (m) => './' + m[1],
+      );
+      return Promise.all([...new Set(urls)].map((u) => cache.add(u).catch(() => null)));
+    })
+    .catch(() => null);
+}
+
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE).then((cache) =>
       Promise.all([...PRECACHE, MODEL].map((url) => cache.add(url).catch(() => null)))
-    )
+        // SECOND temps : les assets hachés, une fois le shell en cache (c'est
+        // lui qui porte leurs noms).
+        .then(() => cacheHashedAssets(cache)),
+    ),
   );
 });
 
